@@ -128,6 +128,27 @@ extern uint bootCount, activityCount, timeToSleep;
 #define C_GREY_6 6
 #define C_WHITE 7
 
+// Display mode used for image rendering on boards that can switch modes.
+#ifdef INKPLATE_HAS_DISPLAY_MODES
+#define DISPLAY_MODE INKPLATE_3BIT
+#endif
+
+// Foreground/background for draw calls made while the panel is still in
+// DISPLAY_MODE — i.e. anything drawn over a rendered image, before the mode is
+// switched back. HP_FG/HP_BG are the library's 1-bit constants on B&W boards
+// (BLACK 1 / WHITE 0), and writePixelInternal() stores the value straight into
+// the 3-bit framebuffer as a grey level, so HP_FG lands on grey 1 instead of
+// black and HP_BG on grey 0 — which is black, not white. Use these instead.
+// Color boards have a single palette and no mode switching, so they alias
+// HP_FG/HP_BG.
+#if defined(INKPLATE_HAS_DISPLAY_MODES) && DISPLAY_MODE == INKPLATE_3BIT
+#define HP_FG_3BIT C_BLACK
+#define HP_BG_3BIT C_WHITE
+#else
+#define HP_FG_3BIT HP_FG
+#define HP_BG_3BIT HP_BG
+#endif
+
 // for second to ms conversions
 #define SECOND 1000
 
@@ -136,6 +157,10 @@ void configureWiFi();
 void registerWiFiLogEvents();
 void registerWiFiEvents();
 void logScanResultsForSSID(const char *ssid, bool rescan);
+bool wifiFastConnect();
+void wifiRememberAP();
+void wifiForgetAP();
+void wifiPrepareFullConnect();
 void wifiConnectTask();
 void wifiStopTask();
 void waitForWiFi();
@@ -293,6 +318,7 @@ void startActivitiesTask();
 bool stopActivity();
 void sleepTask();
 void delaySleep(uint seconds);
+void sleepOnMQTTSubscribed();
 
 /*
  * Wake locks
@@ -327,16 +353,18 @@ private:
 // enable SD card (currently unused)
 #define USE_SDCARD false
 
-// set some display defaults
-#ifdef INKPLATE_HAS_DISPLAY_MODES
-#define DISPLAY_MODE INKPLATE_3BIT
-#endif
-
 // debounce time limit for static activities
 #define MIN_ACTIVITY_RESTART_SECS 5
 
 // network settings
 #define WIFI_TIMEOUT_MS (20 * SECOND) // 20 second WiFi connection timeout
+#define WIFI_FAST_CONNECT_TIMEOUT_MS (5 * SECOND) // give up on the cached AP after this and fall back to a full scan
+#ifndef WIFI_FAST_CONNECT_MIN_RSSI
+#define WIFI_FAST_CONNECT_MIN_RSSI (-75)            // a cached AP weaker than this is dropped after the wake
+#endif
+#ifndef WIFI_FULL_CONNECT_INTERVAL_MIN
+#define WIFI_FULL_CONNECT_INTERVAL_MIN (24 * 60)    // force a full connect at least this often (in minutes of sleep)
+#endif
 #define WIFI_RECOVER_TIME_MS (30 * SECOND)    // Wait 30 seconds after a failed connection attempt
 
 // input debounce
@@ -371,6 +399,15 @@ private:
 
 // Sleep
 #define SLEEP_TIMEOUT_SEC 15
+// Floor for timer wakes with MQTT: how long to stay up after the broker has
+// acknowledged the subscriptions made on connect, for retained Home Assistant
+// commands to arrive (brokers may send them just before or after the SUBACK).
+// Without MQTT it counts from when sleepTask() runs, after WiFi connects.
+// Nobody is in front of the screen on a timer wake, and in-flight work is
+// covered by wake locks and the MQTT ACK wait. See sleepTask().
+#ifndef SLEEP_TIMER_WAKE_GRACE_SEC
+#define SLEEP_TIMER_WAKE_GRACE_SEC 3
+#endif
 #define MAX_REFRESH_SEC 60*60*24 // 1 day
 // Shortest refresh cadence honored in always-on mode. Comfortably above
 // MIN_ACTIVITY_RESTART_SECS, whose debounce would otherwise silently drop the

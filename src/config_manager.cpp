@@ -309,6 +309,28 @@ bool consumePortalSavedFlag()
     return v;
 }
 
+// Set just before an MQTT Reboot / Enter Setup Mode button restarts the device
+// (see mqtt.cpp). NVS for the same reason as portal_saved: it has to survive
+// ESP.restart(), and possibly a setup-portal boot and deep sleeps after it,
+// until the next MQTT connect consumes it.
+void setButtonRestartFlag(bool v)
+{
+    preferences.begin(NVS_NAMESPACE, false);
+    preferences.putBool("btn_restart", v);
+    preferences.end();
+}
+
+bool consumeButtonRestartFlag()
+{
+    preferences.begin(NVS_NAMESPACE, false);
+    bool v = preferences.getBool("btn_restart", false);
+    if (v) {
+        preferences.remove("btn_restart");
+    }
+    preferences.end();
+    return v;
+}
+
 // ---- WiFiManager ----
 
 bool startWiFiManager(bool forcePortal)
@@ -318,6 +340,13 @@ bool startWiFiManager(bool forcePortal)
     // `esp32-<MAC>`. In AP/portal mode WiFiManager overrides this; the
     // settings only take effect on the STA connect path.
     configureWiFi();
+
+    // Deep sleep wake: try the AP that worked last time before paying for a
+    // full scan. Never when the portal was asked for.
+    if (!forcePortal && wifiFastConnect())
+        return true;
+    // Full connect: no BSSID lock, all-channel scan, strongest AP.
+    wifiPrepareFullConnect();
 
     WiFiManager wm;
 
@@ -658,6 +687,7 @@ bool startWiFiManager(bool forcePortal)
     if (connected)
     {
         Serial.printf("[CONFIG] WiFi connected via WiFiManager, SSID: %s\n", WiFi.SSID().c_str());
+        wifiRememberAP();
     }
     else
     {
